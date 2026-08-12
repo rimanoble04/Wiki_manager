@@ -1,0 +1,314 @@
+AI Architecture Wiki — Implementation Plan
+============================================
+
+This plan is split into small milestones, each sized for a single focused
+Composer session. Milestones build on each other; M1 and M2 can run in parallel
+after M0.
+
+
+Guiding Principles (from AGENTS.md)
+------------------------------------
+- Backend layering: routers → services → repositories; ARQ jobs are thin wrappers
+- Frontend: data in React Query hooks; presentation components stay dumb
+- Docker-first when enabled; local dev without Docker is also supported
+- TDD: write a failing test first for business logic; no feature is done without tests
+
+
+Current Status
+--------------
+M0  Local dev foundation        — COMPLETE (Docker deferred)
+M1  Static AST parser           — COMPLETE
+M2  Database schema             — COMPLETE
+M3–M12                          — NOT STARTED
+
+
+Milestone 0 — Local Dev Foundation
+---------------------------------
+Goal: Runnable local environment with all services wired but minimal app logic.
+
+Build:
+- docker-compose.yml with 5 services: postgres, redis, backend, worker, frontend
+  (Docker is deferred for early milestones; files remain in repo)
+- Backend: FastAPI app with GET /health → { "status": "ok" }
+- Worker: ARQ worker process connected to Redis (no jobs registered yet)
+- Frontend: Vite + React + TypeScript + Tailwind placeholder page
+- .env.example with DATABASE_URL, REDIS_URL, GITHUB_TOKEN, LLM_API_KEY
+
+Done when:
+- Backend: uvicorn main:app --reload --port 8000 → GET /health returns 200
+- Frontend: npm run dev → placeholder page loads at http://localhost:5173
+- pytest tests/test_health.py passes
+
+Explicitly out of scope for M0:
+- Database tables / Alembic
+- Static parser
+- Any ARQ job functions
+- LLM or GitHub integration
+- Frontend API calls
+
+
+Milestone 1 — Static AST Parser
+--------------------------------
+Goal: Given a local repo path, extract imports and build a dependency graph.
+      Pure Python, no DB, no Docker dependency.
+
+Build:
+- backend/services/parser/ with language-agnostic interface
+- Python parser via ast module (.py files only)
+- parse_repo(repo_path) → list[ModuleNode]
+- build_dependency_graph(modules) → list[DependencyEdge]
+- Fixture repos in backend/tests/fixtures/
+- Full unit test coverage
+
+Done when:
+- Parser tests pass for a 3-file fixture repo with correct import edges
+
+Why first:
+- Core domain logic with zero infrastructure dependencies
+- Testable with plain pytest, no containers needed
+
+
+Milestone 2 — Database Schema & Migrations
+-------------------------------------------
+Goal: Persist parsed results. Schema is informed by what the parser produces.
+
+Build:
+- SQLAlchemy models:
+    repos         — id, url, owner, name, last_indexed_sha, status, created_at
+    modules       — id, repo_id, file_path, summary, indexed_at
+                    (unique on repo_id + file_path)
+    dependency_edges — id, repo_id, source_module_id, target_module_id
+    change_log    — id, repo_id, sha, changed_files, affected_modules, created_at
+- Alembic setup with initial migration
+- Repository interfaces + CRUD implementations
+- Integration tests against Postgres
+
+Done when:
+- alembic upgrade head runs; repository CRUD tests pass
+
+Why second:
+- Parser output shape (ModuleNode, DependencyEdge) is known from M1
+- DB schema maps cleanly to parser output with no guesswork
+
+
+Milestone 3 — Repo Onboarding API
+----------------------------------
+Goal: POST /repos accepts a GitHub URL, clones the repo, parses it,
+      and stores modules + edges.
+
+Build:
+- Pydantic schemas: RepoCreateRequest, RepoResponse, RepoStatus
+- RepoService.onboard(url):
+    1. Validate URL format
+    2. Clone repo to temp directory (GITHUB_TOKEN from env)
+    3. Call static parser from M1
+    4. Upsert repos, modules, dependency_edges via repositories
+    5. Set status = indexed, store last_indexed_sha
+- GET /repos/{id} — repo metadata + status
+- GET /repos/{id}/modules — list modules (summaries empty for now)
+- Thin router: validate → call service → return schema
+- Unit tests with mocked clone + parser; integration test for API route
+
+Done when:
+- POST /repos with a real public repo URL returns 201
+- Modules and edges are in Postgres
+
+
+Milestone 4 — Background Job: clone_and_index
+----------------------------------------------
+Goal: Onboarding runs asynchronously via ARQ instead of blocking the HTTP request.
+
+Build:
+- ARQ job clone_and_index(repo_id) — thin wrapper calling RepoService.onboard
+- Job ID keyed per repo (f"index:{repo_id}") so duplicate enqueues are skipped
+- POST /repos: create repo row with status = queued, enqueue job, return immediately
+- GET /repos/{id}/status — read job progress from ARQ Redis status
+- Idempotency test: run same job twice → no duplicate module rows
+- Worker container picks up and runs the job
+
+Done when:
+- Onboarding returns instantly; polling /status shows queued → indexing → ready
+
+
+Milestone 5 — LLM Module Summaries
+-----------------------------------
+Goal: Each indexed module gets a plain-language summary from an LLM.
+
+Build:
+- LLMClient interface + free-tier implementation (Groq, Gemini, or Ollama)
+- SummarizationService.summarize_module(module, dependency_context)
+- Extend clone_and_index: after parsing, loop modules and call summarizer
+- Progress tracking: write "14/38 modules indexed" to ARQ job status
+- Unit test: mock LLM client; test retry on 429
+
+Done when:
+- GET /repos/{id}/modules returns modules with non-empty summary fields
+
+
+Milestone 6 — Architecture Overview Summary
+--------------------------------------------
+Goal: A single high-level architecture page for the whole repo.
+
+Build:
+- repos table: add architecture_summary text column (migration)
+- SummarizationService.synthesize_overview(repo, modules, edges)
+- Run at end of clone_and_index, after all module summaries
+- GET /repos/{id}/overview — return architecture summary + module/edge counts
+- Test: mock LLM, assert overview is stored and returned
+
+Done when:
+- GET /repos/{id}/overview returns a readable architecture summary
+
+
+Milestone 7 — Frontend: Repo Onboarding UI
+-------------------------------------------
+Goal: User can paste a GitHub URL and watch indexing progress.
+
+Build:
+- features/repo-onboarding/:
+    OnboardingForm.tsx       — URL input + submit
+    useOnboardRepo.ts        — React Query mutation (POST /repos)
+    useRepoStatus.ts         — React Query query with refetchInterval
+    IndexingProgress.tsx     — queued | indexing | ready | failed states
+- Shared API types in frontend/lib/types.ts
+- MSW mocks for component tests
+
+Done when:
+- Paste URL → see progress → land on ready state
+
+
+Milestone 8 — Frontend: Wiki Viewer
+------------------------------------
+Goal: Browse architecture overview and per-module pages.
+
+Build:
+- features/wiki-viewer/:
+    ArchitectureOverview.tsx — renders overview summary
+    ModulePage.tsx           — module summary + imports/dependents
+    FolderNavigation.tsx     — tree view by directory
+    useModuleSummary.ts, useArchitectureOverview.ts
+- Routing: /wiki/:repoId, /wiki/:repoId/module/:moduleId
+- Loading / empty / error states on every page
+
+Done when:
+- After onboarding, user can navigate overview → folder tree → module page
+
+
+Milestone 9 — Dependency Graph Visualization
+-----------------------------------------------
+Goal: Interactive graph with folder drill-down.
+
+Build:
+- GET /repos/{id}/graph — nodes + edges in React Flow-friendly shape
+- features/dependency-graph/:
+    GraphView.tsx           — React Flow canvas
+    layoutGraph.ts          — pure Dagre layout (unit tested)
+    transformGraphData.ts   — API shape → React Flow nodes/edges
+    useDependencyGraph.ts   — React Query hook
+    Folder drill-down + breadcrumb navigation
+    Blast-radius highlight on node click
+
+Done when:
+- Graph renders with correct layout; drill-down and blast-radius work
+
+
+Milestone 10 — Incremental Re-indexing (diff_reindex)
+------------------------------------------------------
+Goal: On new commits, only affected modules are re-summarized.
+
+Build:
+- DiffService.detect_changes(repo, new_sha) — git diff last_indexed_sha..new_sha
+- BlastRadiusService.get_affected_modules(changed_files, graph)
+- ARQ job diff_reindex(repo_id):
+    1. Fetch latest SHA from GitHub
+    2. If unchanged, exit
+    3. Detect changed files
+    4. Resolve blast radius
+    5. Re-parse + re-summarize only affected modules
+    6. Update last_indexed_sha; append to change_log
+- Unit tests for blast-radius traversal with seeded graph fixture
+- Idempotency test: run twice on same SHA → no duplicate work
+
+Done when:
+- Push a commit to indexed repo → only changed + dependent modules get new summaries
+
+
+Milestone 11 — Polling Cron Job (poll_for_updates)
+---------------------------------------------------
+Goal: System automatically detects new commits without webhooks.
+
+Build:
+- ARQ cron job poll_for_updates — runs every N minutes
+- For each repo with status = ready: check GitHub API for latest SHA
+- If SHA differs → enqueue diff_reindex for that repo
+- GET /repos/{id}/changelog — return change_log entries
+- Frontend: ChangeHistory.tsx in wiki viewer
+
+Done when:
+- After new commit on GitHub, wiki updates within one poll interval without manual trigger
+
+
+Milestone 12 — Production Hardening & Docker Prod Config
+-------------------------------------------------------
+Goal: Stable, deployable Docker setup.
+
+Build:
+- Multi-stage Dockerfiles (dev vs prod) for backend and frontend
+- docker-compose.prod.yml — no volume mounts, health checks, restart policies
+- Centralized error handling in FastAPI (exception handlers)
+- Structured logging with repo_id, job_id, stage fields
+- Rate limiting on POST /repos
+- Path traversal guard on all file reads from cloned repos
+- README update with run instructions
+
+Done when:
+- docker compose -f docker-compose.prod.yml up runs a stable deployment
+
+
+Dependency Order
+----------------
+M0  → M1, M2          (M1 and M2 can run in parallel after M0)
+M1 + M2 → M3
+M3 → M4
+M4 → M5 → M6
+M4 → M7
+M6 → M8 → M9
+M4 → M10 → M11
+M9 → M11
+M11 → M12
+
+
+Session Sizing Guide
+--------------------
+M0   Infra only              docker compose up / local dev works
+M1   Pure Python             Parser unit tests green
+M2   DB layer                Tables + migrations + repo tests
+M3   First API               POST /repos stores graph
+M4   Async                   ARQ job replaces sync onboarding
+M5   LLM integration         Module summaries populated
+M6   LLM integration         Architecture overview page
+M7   Frontend                Onboarding UI with polling
+M8   Frontend                Wiki browsing
+M9   Frontend                Interactive graph
+M10  Backend                 Incremental re-index
+M11  Backend + Frontend      Auto-sync + changelog
+M12  Infra                   Production Docker config
+
+
+What to Skip for Now (YAGNI)
+-----------------------------
+- Multi-language parsers (Python only in M1; add JS/TS later)
+- GitHub webhooks (polling is the design)
+- Auth / multi-user (single-user, public repos only)
+- Monitoring/observability containers (Phase 5 stretch goal per README)
+- Function-level call graphs (module import graph is sufficient for M1)
+
+
+Related Documentation
+---------------------
+- README.md              — project overview and goals
+- AGENTS.md              — project-wide coding standards
+- backend/AGENTS.md      — backend layering and rules
+- frontend/AGENTS.md     — frontend architecture and rules
+- docs/sequence-diagrams.html — sequence diagrams for all flows
+- docs/call-graph.html      — call graph diagrams

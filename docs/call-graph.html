@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Architecture Wiki — Call Graph Diagrams</title>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --surface: #1a2332;
+      --border: #2d3a4f;
+      --text: #e6edf3;
+      --muted: #8b9cb3;
+      --accent: #3fb950;
+      --accent-soft: rgba(63, 185, 80, 0.12);
+      --warn: #d29922;
+      --warn-soft: rgba(210, 153, 34, 0.12);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+
+    header {
+      padding: 2.5rem 2rem 1.5rem;
+      border-bottom: 1px solid var(--border);
+      background: linear-gradient(180deg, var(--surface) 0%, var(--bg) 100%);
+    }
+
+    header h1 {
+      margin: 0 0 0.5rem;
+      font-size: 1.75rem;
+      font-weight: 600;
+    }
+
+    header p {
+      margin: 0;
+      color: var(--muted);
+      max-width: 60rem;
+    }
+
+    nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      padding: 1rem 2rem;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+
+    nav a {
+      color: var(--accent);
+      text-decoration: none;
+      padding: 0.35rem 0.75rem;
+      border-radius: 6px;
+      font-size: 0.875rem;
+      background: var(--accent-soft);
+    }
+
+    nav a:hover { text-decoration: underline; }
+
+    main { padding: 2rem; max-width: 72rem; margin: 0 auto; }
+
+    section {
+      margin-bottom: 3rem;
+      padding: 1.5rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+
+    section h2 {
+      margin: 0 0 0.35rem;
+      font-size: 1.25rem;
+    }
+
+    section .tag {
+      display: inline-block;
+      font-size: 0.75rem;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 0.15rem 0.5rem;
+      border-radius: 4px;
+      margin-bottom: 0.75rem;
+    }
+
+    section .tag.warn {
+      color: var(--warn);
+      background: var(--warn-soft);
+    }
+
+    section p.desc {
+      margin: 0 0 1.25rem;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    .diagram {
+      background: #fff;
+      border-radius: 8px;
+      padding: 1rem;
+      overflow-x: auto;
+    }
+
+    .note {
+      margin-top: 1rem;
+      padding: 0.75rem 1rem;
+      background: var(--accent-soft);
+      border-left: 3px solid var(--accent);
+      border-radius: 0 6px 6px 0;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    footer {
+      padding: 1.5rem 2rem 2.5rem;
+      color: var(--muted);
+      font-size: 0.8rem;
+      text-align: center;
+      border-top: 1px solid var(--border);
+    }
+
+    code {
+      background: rgba(255,255,255,0.06);
+      padding: 0.1rem 0.35rem;
+      border-radius: 4px;
+      font-size: 0.85em;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>AI Architecture Wiki — Call Graph Diagrams</h1>
+    <p>
+      Directed call and import relationships across the static parser (M1), backend layers,
+      and an example indexed repository. Arrows point from caller → callee.
+    </p>
+  </header>
+
+  <nav>
+    <a href="#parser-pipeline">Parser Pipeline</a>
+    <a href="#sample-module">Sample Repo (Modules)</a>
+    <a href="#sample-functions">Sample Repo (Functions)</a>
+    <a href="#backend-layers">Backend Layers</a>
+    <a href="#indexing-flow">Indexing Call Graph</a>
+    <a href="#blast-radius">Blast Radius</a>
+  </nav>
+
+  <main>
+
+    <!-- 1. Parser internal call graph -->
+    <section id="parser-pipeline">
+      <span class="tag">M1 ✓ — Static Parser</span>
+      <h2>1. Parser Pipeline (internal call graph)</h2>
+      <p class="desc">
+        How <code>parse_repo</code> and <code>build_dependency_graph</code> call into each other.
+        This is the code built in Milestone 1 — pure Python, no DB or LLM.
+      </p>
+      <div class="diagram mermaid">
+flowchart TD
+    Entry(["parse_repo(repo_path)"])
+    Walk["_iter_python_files()"]
+    ParseFile["parse_python_file()"]
+    Extract["extract_imports()"]
+    AST["ast.parse() + ast.walk()"]
+    ModuleNode["ModuleNode(file_path, imports)"]
+    Build(["build_dependency_graph(modules)"])
+    Resolve["_resolve_import_to_file()"]
+    Edge["DependencyEdge(source, target)"]
+
+    Entry --> Walk
+    Walk --> ParseFile
+    ParseFile --> Extract
+    Extract --> AST
+    ParseFile --> ModuleNode
+    ModuleNode --> Build
+    Build --> Resolve
+    Resolve --> Edge
+
+    style Entry fill:#238636,color:#fff
+    style Build fill:#238636,color:#fff
+    style Edge fill:#1f6feb,color:#fff
+      </div>
+      <div class="note">
+        Entry points: <code>services.parser.parse_repo</code> and
+        <code>services.parser.build_dependency_graph</code>
+      </div>
+    </section>
+
+    <!-- 2. Sample repo module-level -->
+    <section id="sample-module">
+      <span class="tag">M1 ✓ — Fixture Repo</span>
+      <h2>2. Sample Repo — Module Import Graph</h2>
+      <p class="desc">
+        Module-level call graph for <code>tests/fixtures/sample_repo/</code>.
+        Edges represent <code>import</code> / <code>from … import</code> relationships
+        resolved by the static parser.
+      </p>
+      <div class="diagram mermaid">
+flowchart LR
+    main["main.py"]
+    helpers["utils/helpers.py"]
+    user["models/user.py"]
+
+    main -->|"from utils.helpers import format_name"| helpers
+    main -->|"from models.user import User"| user
+    helpers -->|"from models.user import User"| user
+
+    style main fill:#d29922,color:#000
+    style helpers fill:#1f6feb,color:#fff
+    style user fill:#8957e5,color:#fff
+      </div>
+      <div class="note">
+        <code>models/user.py</code> has no internal imports — it is a leaf module.
+        External/stdlib imports (e.g. <code>os</code>) are extracted but produce no edges.
+      </div>
+    </section>
+
+    <!-- 3. Sample repo function-level -->
+    <section id="sample-functions">
+      <span class="tag">M1 ✓ — Fixture Repo</span>
+      <h2>3. Sample Repo — Function Call Graph</h2>
+      <p class="desc">
+        Runtime function calls inside <code>main.py</code> when <code>main()</code> executes.
+        This is the call graph a developer traces when debugging — distinct from the import graph above.
+      </p>
+      <div class="diagram mermaid">
+flowchart TD
+  subgraph main_py ["main.py"]
+    main_fn["main()"]
+  end
+
+  subgraph user_py ["models/user.py"]
+    user_init["User.__init__()"]
+  end
+
+  subgraph helpers_py ["utils/helpers.py"]
+    format_name["format_name()"]
+  end
+
+  main_fn -->|"User(name='Ada')"| user_init
+  main_fn -->|"format_name(user)"| format_name
+  format_name -.->|"reads user.name"| user_init
+
+  style main_fn fill:#d29922,color:#000
+  style user_init fill:#8957e5,color:#fff
+  style format_name fill:#1f6feb,color:#fff
+      </div>
+      <div class="note">
+        Function-level call graphs require deeper AST analysis (future enhancement).
+        Milestone 1 currently produces the module import graph (diagram 2).
+      </div>
+    </section>
+
+    <!-- 4. Backend layering -->
+    <section id="backend-layers">
+      <span class="tag">M2–M4 — Backend Architecture</span>
+      <h2>4. Backend Layer Call Graph</h2>
+      <p class="desc">
+        Enforced dependency direction from AGENTS.md. Higher layers call lower layers;
+        never the reverse.
+      </p>
+      <div class="diagram mermaid">
+flowchart TD
+    subgraph transport ["Transport"]
+      Router["routers/ — FastAPI routes"]
+      Job["jobs/ — ARQ job wrappers"]
+    end
+
+    subgraph logic ["Business Logic"]
+      RepoSvc["RepoService"]
+      DiffSvc["DiffService"]
+      BlastSvc["BlastRadiusService"]
+      SummSvc["SummarizationService"]
+      ParserSvc["Parser (parse_repo, build_graph)"]
+    end
+
+    subgraph persistence ["Persistence"]
+      RepoRepo["RepoRepository"]
+      ModuleRepo["ModuleRepository"]
+      EdgeRepo["DependencyEdgeRepository"]
+      LogRepo["ChangeLogRepository"]
+    end
+
+    subgraph external ["External"]
+      GH["GitHub API"]
+      LLM["LLM Provider"]
+      PG[("PostgreSQL")]
+    end
+
+    Router --> RepoSvc
+    Job --> RepoSvc
+    Job --> DiffSvc
+    Job --> SummSvc
+
+    RepoSvc --> ParserSvc
+    RepoSvc --> RepoRepo
+    RepoSvc --> ModuleRepo
+    RepoSvc --> EdgeRepo
+    RepoSvc --> GH
+
+    DiffSvc --> BlastSvc
+    DiffSvc --> ParserSvc
+    DiffSvc --> LogRepo
+    DiffSvc --> GH
+
+    SummSvc --> LLM
+    SummSvc --> ModuleRepo
+
+    RepoRepo --> PG
+    ModuleRepo --> PG
+    EdgeRepo --> PG
+    LogRepo --> PG
+
+    style Router fill:#1f6feb,color:#fff
+    style Job fill:#1f6feb,color:#fff
+    style ParserSvc fill:#238636,color:#fff
+    style PG fill:#30363d,color:#fff
+      </div>
+    </section>
+
+    <!-- 5. Full indexing call graph -->
+    <section id="indexing-flow">
+      <span class="tag">M3–M6 — Full Indexing</span>
+      <h2>5. Indexing Pipeline Call Graph</h2>
+      <p class="desc">
+        End-to-end call chain when <code>clone_and_index</code> runs on a new repository.
+      </p>
+      <div class="diagram mermaid">
+flowchart TD
+    Start(["POST /repos"])
+    Enqueue["enqueue clone_and_index"]
+    Clone["git clone repo"]
+    Parse["parse_repo()"]
+    Graph["build_dependency_graph()"]
+    StoreGraph["UPSERT modules + edges"]
+    Summarize["summarize_module() × N"]
+    Overview["synthesize_overview()"]
+    Done(["status = ready"])
+
+    Start --> Enqueue
+    Enqueue --> Clone
+    Clone --> Parse
+    Parse --> Graph
+    Graph --> StoreGraph
+    StoreGraph --> Summarize
+    Summarize --> Overview
+    Overview --> Done
+
+  Parse -.->|"calls per .py file"| ParseFile["parse_python_file()"]
+  ParseFile -.-> ExtractAST["extract_imports()"]
+
+    style Start fill:#d29922,color:#000
+    style Done fill:#238636,color:#fff
+    style Parse fill:#238636,color:#fff
+    style Graph fill:#238636,color:#fff
+      </div>
+    </section>
+
+    <!-- 6. Blast radius -->
+    <section id="blast-radius">
+      <span class="tag warn">M10 — Incremental Update</span>
+      <h2>6. Blast Radius Call Graph</h2>
+      <p class="desc">
+        When <code>models/user.py</code> changes, the blast-radius traversal finds all upstream
+        modules that depend on it and need re-summarization.
+      </p>
+      <div class="diagram mermaid">
+flowchart BT
+    changed["🔴 models/user.py CHANGED"]
+    helpers["utils/helpers.py"]
+    main["main.py"]
+
+    helpers -->|"imports User"| changed
+    main -->|"imports User"| changed
+    main -->|"imports format_name"| helpers
+
+    style changed fill:#da3633,color:#fff,stroke:#f85149
+    style helpers fill:#d29922,color:#000
+    style main fill:#d29922,color:#000
+      </div>
+      <div class="note">
+        <strong>Blast radius = { models/user.py, utils/helpers.py, main.py }</strong><br>
+        All three modules are re-parsed and re-summarized. Unaffected modules are skipped.
+      </div>
+    </section>
+
+  </main>
+
+  <footer>
+    AI Architecture Wiki — call graph diagrams ·
+    <a href="sequence-diagrams.html" style="color: var(--accent);">View sequence diagrams</a>
+    · Open in any browser
+  </footer>
+
+  <script>
+    mermaid.initialize({
+      startOnLoad: true,
+      theme: "default",
+      flowchart: {
+        curve: "basis",
+        padding: 16,
+        nodeSpacing: 40,
+        rankSpacing: 50,
+      },
+    });
+  </script>
+</body>
+</html>

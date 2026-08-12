@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Architecture Wiki — Sequence Diagrams</title>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --surface: #1a2332;
+      --border: #2d3a4f;
+      --text: #e6edf3;
+      --muted: #8b9cb3;
+      --accent: #58a6ff;
+      --accent-soft: rgba(88, 166, 255, 0.12);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+
+    header {
+      padding: 2.5rem 2rem 1.5rem;
+      border-bottom: 1px solid var(--border);
+      background: linear-gradient(180deg, var(--surface) 0%, var(--bg) 100%);
+    }
+
+    header h1 {
+      margin: 0 0 0.5rem;
+      font-size: 1.75rem;
+      font-weight: 600;
+    }
+
+    header p {
+      margin: 0;
+      color: var(--muted);
+      max-width: 60rem;
+    }
+
+    nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      padding: 1rem 2rem;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+
+    nav a {
+      color: var(--accent);
+      text-decoration: none;
+      padding: 0.35rem 0.75rem;
+      border-radius: 6px;
+      font-size: 0.875rem;
+      background: var(--accent-soft);
+    }
+
+    nav a:hover { text-decoration: underline; }
+
+    main { padding: 2rem; max-width: 72rem; margin: 0 auto; }
+
+    section {
+      margin-bottom: 3rem;
+      padding: 1.5rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+
+    section h2 {
+      margin: 0 0 0.35rem;
+      font-size: 1.25rem;
+    }
+
+    section .milestone {
+      display: inline-block;
+      font-size: 0.75rem;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 0.15rem 0.5rem;
+      border-radius: 4px;
+      margin-bottom: 0.75rem;
+    }
+
+    section p.desc {
+      margin: 0 0 1.25rem;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    .diagram {
+      background: #fff;
+      border-radius: 8px;
+      padding: 1rem;
+      overflow-x: auto;
+    }
+
+    footer {
+      padding: 1.5rem 2rem 2.5rem;
+      color: var(--muted);
+      font-size: 0.8rem;
+      text-align: center;
+      border-top: 1px solid var(--border);
+    }
+
+    .legend {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 0.75rem;
+      margin-bottom: 2rem;
+    }
+
+    .legend-item {
+      padding: 0.75rem 1rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.85rem;
+    }
+
+    .legend-item strong { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>AI Architecture Wiki — Sequence Diagrams</h1>
+    <p>
+      End-to-end flows from the current implementation roadmap.
+      Milestone 1 (static parser) is complete; remaining milestones are planned.
+    </p>
+  </header>
+
+  <nav>
+    <a href="#onboarding">1. Repo Onboarding</a>
+    <a href="#indexing">2. Background Indexing</a>
+    <a href="#browsing">3. Wiki Browsing</a>
+    <a href="#incremental">4. Incremental Update</a>
+    <a href="#polling">5. Auto Polling</a>
+    <a href="#milestones">Milestone Map</a>
+  </nav>
+
+  <main>
+    <div class="legend">
+      <div class="legend-item"><strong>M0</strong> — Docker / local dev foundation</div>
+      <div class="legend-item"><strong>M1 ✓</strong> — Static AST parser</div>
+      <div class="legend-item"><strong>M2–M6</strong> — DB, API, jobs, LLM summaries</div>
+      <div class="legend-item"><strong>M7–M9</strong> — Frontend UI + graph</div>
+      <div class="legend-item"><strong>M10–M11</strong> — Incremental sync</div>
+      <div class="legend-item"><strong>M12</strong> — Production hardening</div>
+    </div>
+
+    <!-- 1. Onboarding -->
+    <section id="onboarding">
+      <span class="milestone">M3 · M4 · M7</span>
+      <h2>1. Repo Onboarding (User submits GitHub URL)</h2>
+      <p class="desc">
+        User pastes a public repo URL. The API creates a record and enqueues background indexing.
+        The frontend polls until status becomes <code>ready</code>.
+      </p>
+      <div class="diagram mermaid">
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as React Frontend
+    participant API as FastAPI Backend
+    participant DB as PostgreSQL
+    participant Queue as Redis / ARQ
+
+    User->>UI: Paste GitHub repo URL
+    UI->>API: POST /repos { url }
+    API->>API: Validate URL format
+    API->>DB: INSERT repo (status = queued)
+    API->>Queue: Enqueue clone_and_index(repo_id)
+    API-->>UI: 201 { id, status: queued }
+
+    loop Poll every N seconds (React Query)
+        UI->>API: GET /repos/{id}/status
+        API->>Queue: Read ARQ job progress
+        API-->>UI: { status, progress: "14/38 modules" }
+    end
+
+    Note over UI,Queue: When status = ready, navigate to wiki
+      </div>
+    </section>
+
+    <!-- 2. Background Indexing -->
+    <section id="indexing">
+      <span class="milestone">M1 ✓ · M2 · M4 · M5 · M6</span>
+      <h2>2. Background Indexing (clone_and_index job)</h2>
+      <p class="desc">
+        ARQ worker clones the repo, runs static analysis (no LLM), stores the dependency graph,
+        then generates module summaries and an architecture overview via LLM.
+      </p>
+      <div class="diagram mermaid">
+sequenceDiagram
+    autonumber
+    participant Queue as ARQ Worker
+    participant GH as GitHub API
+    participant FS as Cloned Repo (disk)
+    participant Parser as Static Parser (M1)
+    participant DB as PostgreSQL
+    participant LLM as LLM Provider
+
+    Queue->>Queue: Pick up clone_and_index(repo_id)
+    Queue->>GH: git clone / fetch repo
+    GH-->>FS: Source files on disk
+
+    Queue->>Parser: parse_repo(repo_path)
+    Parser->>Parser: AST walk all .py files
+    Parser->>Parser: extract imports per module
+    Parser-->>Queue: list[ModuleNode]
+
+    Queue->>Parser: build_dependency_graph(modules)
+    Parser-->>Queue: list[DependencyEdge]
+
+    Queue->>DB: UPSERT modules + dependency_edges
+    Queue->>DB: SET status = indexing
+
+    loop For each module
+        Queue->>LLM: summarize(file + graph context)
+        LLM-->>Queue: module summary
+        Queue->>DB: UPSERT module.summary
+        Queue->>Queue: Update job progress in Redis
+    end
+
+    Queue->>LLM: synthesize_overview(full graph)
+    LLM-->>Queue: architecture summary
+    Queue->>DB: UPDATE repo.architecture_summary
+    Queue->>DB: SET status = ready, last_indexed_sha
+      </div>
+    </section>
+
+    <!-- 3. Wiki Browsing -->
+    <section id="browsing">
+      <span class="milestone">M7 · M8 · M9</span>
+      <h2>3. Wiki Browsing (User reads the wiki)</h2>
+      <p class="desc">
+        After indexing completes, the user browses the architecture overview, module pages,
+        folder navigation, and the interactive dependency graph.
+      </p>
+      <div class="diagram mermaid">
+sequenceDiagram
+    autonumber
+    actor User
+    participant UI as React Frontend
+    participant API as FastAPI Backend
+    participant DB as PostgreSQL
+
+    User->>UI: Open /wiki/{repoId}
+    UI->>API: GET /repos/{id}/overview
+    API->>DB: Fetch architecture_summary
+    API-->>UI: Overview + stats
+
+    User->>UI: Browse folder tree
+    UI->>API: GET /repos/{id}/modules
+    API->>DB: List modules
+    API-->>UI: Module list with summaries
+
+    User->>UI: Click a module
+    UI->>API: GET /repos/{id}/modules/{moduleId}
+    API->>DB: Fetch module + edges
+    API-->>UI: Summary, imports, dependents
+
+    User->>UI: Open dependency graph
+    UI->>API: GET /repos/{id}/graph
+    API->>DB: Fetch nodes + edges
+    API-->>UI: Graph data
+    UI->>UI: Dagre layout → React Flow render
+    User->>UI: Click node → blast-radius highlight
+      </div>
+    </section>
+
+    <!-- 4. Incremental Update -->
+    <section id="incremental">
+      <span class="milestone">M10</span>
+      <h2>4. Incremental Re-indexing (diff_reindex job)</h2>
+      <p class="desc">
+        When new commits land, only changed files and their blast-radius dependents
+        are re-parsed and re-summarized — not the entire repo.
+      </p>
+      <div class="diagram mermaid">
+sequenceDiagram
+    autonumber
+    participant Queue as ARQ Worker
+    participant GH as GitHub API
+    participant FS as Cloned Repo
+    participant Parser as Static Parser
+    participant Blast as BlastRadiusService
+    participant DB as PostgreSQL
+    participant LLM as LLM Provider
+
+    Queue->>Queue: Pick up diff_reindex(repo_id)
+    Queue->>GH: GET latest commit SHA
+    Queue->>DB: Read last_indexed_sha
+
+    alt SHA unchanged
+        Queue->>Queue: Exit (no work needed)
+    else SHA changed
+        Queue->>FS: git fetch + checkout new SHA
+        Queue->>FS: git diff old_sha..new_sha
+        Queue->>Queue: Detect changed files
+
+        Queue->>DB: Load dependency graph
+        Queue->>Blast: get_affected_modules(changed, graph)
+        Blast-->>Queue: affected module list
+
+        loop Only affected modules
+            Queue->>Parser: Re-parse changed files
+            Queue->>LLM: Re-summarize affected modules
+            Queue->>DB: UPSERT modules + edges
+        end
+
+        Queue->>DB: UPDATE last_indexed_sha
+        Queue->>DB: INSERT change_log entry
+    end
+      </div>
+    </section>
+
+    <!-- 5. Auto Polling -->
+    <section id="polling">
+      <span class="milestone">M11</span>
+      <h2>5. Auto Polling (poll_for_updates cron)</h2>
+      <p class="desc">
+        No webhooks required. A cron job periodically checks all indexed repos for new commits
+        and triggers incremental re-indexing when needed.
+      </p>
+      <div class="diagram mermaid">
+sequenceDiagram
+    autonumber
+    participant Cron as ARQ Cron (poll_for_updates)
+    participant DB as PostgreSQL
+    participant GH as GitHub API
+    participant Queue as Redis / ARQ
+
+    loop Every N minutes
+        Cron->>DB: SELECT repos WHERE status = ready
+        DB-->>Cron: List of indexed repos
+
+        loop For each repo
+            Cron->>GH: GET /repos/{owner}/{name}/commits/main
+            GH-->>Cron: latest SHA
+
+            Cron->>DB: Compare with last_indexed_sha
+
+            alt SHA differs
+                Cron->>Queue: Enqueue diff_reindex(repo_id)
+                Note over Queue: Job ID keyed per-repo<br/>skips if already running
+            else SHA same
+                Cron->>Cron: Skip repo
+            end
+        end
+    end
+      </div>
+    </section>
+
+    <!-- Milestone Map -->
+    <section id="milestones">
+      <span class="milestone">Full Roadmap</span>
+      <h2>Milestone Dependency Order</h2>
+      <p class="desc">
+        How milestones build on each other. M1 is complete; M0 Docker is deferred.
+      </p>
+      <div class="diagram mermaid">
+flowchart TD
+    M0[M0: Local Dev Foundation] --> M1[M1: Static Parser ✓]
+    M0 --> M2[M2: DB Schema]
+    M1 --> M3[M3: Onboarding API]
+    M2 --> M3
+    M3 --> M4[M4: ARQ clone_and_index]
+    M4 --> M5[M5: LLM Summaries]
+    M5 --> M6[M6: Architecture Overview]
+    M4 --> M7[M7: Onboarding UI]
+    M6 --> M8[M8: Wiki Viewer]
+    M8 --> M9[M9: Dependency Graph UI]
+    M4 --> M10[M10: diff_reindex]
+    M10 --> M11[M11: poll_for_updates]
+    M9 --> M11
+    M11 --> M12[M12: Production Hardening]
+
+    style M1 fill:#238636,color:#fff
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    AI Architecture Wiki — generated from README + AGENTS.md roadmap · Open this file in any browser
+  </footer>
+
+  <script>
+    mermaid.initialize({
+      startOnLoad: true,
+      theme: "default",
+      sequence: { mirrorActors: false, messageMargin: 40 },
+      flowchart: { curve: "basis" },
+    });
+  </script>
+</body>
+</html>
